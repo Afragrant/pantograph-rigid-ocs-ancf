@@ -14,7 +14,7 @@ from procs.ancf import ElementCache, Sy_row, y_from_element
 class OCRParams:
     n_span: int = 30
     span: float = 8.0
-    n_elem_per_span: int = 2
+    n_elem_per_span: int = 4
     EA: float = 1.68e8
     EI: float = 2.69e5
     rhoA: float = 7.25
@@ -25,16 +25,39 @@ class OCRParams:
     stagger: str = 'sine'  # sine | polyline | none
     joint_mass: float = 2.84
     joint_spacing: float = 12.0
-    g: float = 9.81
+    g: float = 9.80
 
 
 @dataclass
 class PantographParams:
     # Table 2-2. Masses 1=pan-head, 2=upper frame, 3=lower frame.
     m: tuple[float, float, float] = (10.31, 6.15, 15.30)
-    k: tuple[float, float, float] = (53415.0, 6754.0, 40687.0)
+    k: tuple[float, float, float] = (53415.8, 6754.2, 40687.0)
     c: tuple[float, float, float] = (29.60, 0.20, 1.14)
-    F_lift: float = 122.0
+    F_lift: float = 110.0
+
+
+OCR_PRESETS = {
+    1: OCRParams(EI=1.75e5, rhoA=8.1, k_hanger=6.7e7),  # 1
+    2: OCRParams(span=8.5, EI=2.70e5, rhoA=7.1, k_hanger=6.0e5),  # 2
+    3: OCRParams(),  # 3
+}
+
+PANTOGRAPH_PRESETS = {
+    1: PantographParams(
+        m=(7.12, 6.00, 5.80),
+        k=(9430.0, 14100.0, 0.1),
+        c=(0.0, 0.0, 70.0),
+        F_lift=120.0,
+    ),  # DSA380
+    2: PantographParams(
+        m=(7.51, 5.855, 4.645),
+        k=(8380.0, 6200.0, 80.0),
+        c=(0.0, 0.0, 70.0),
+        F_lift=120.0,
+    ),  # DSA250
+    3: PantographParams(),  # TSG18F
+}
 
 
 def pantograph_MKC(p: PantographParams) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -72,12 +95,9 @@ def _stagger_z(x: np.ndarray, p: OCRParams) -> np.ndarray:
 def _stagger_dzdx(x: np.ndarray, p: OCRParams) -> np.ndarray:
     if p.stagger == 'none' or p.stagger_amp == 0.0:
         return np.zeros_like(x)
-    k = 2.0 * np.pi / p.stagger_wave
     if p.stagger == 'polyline':
-        # derivative of triangle wave: ±4A/λ
-        s = np.sign(np.cos(k * x))
-        s = np.where(s == 0.0, 1.0, s)
-        return s * (4.0 * p.stagger_amp / p.stagger_wave)
+        return np.gradient(_stagger_z(x, p), x)
+    k = 2.0 * np.pi / p.stagger_wave
     return p.stagger_amp * k * np.cos(k * x)
 
 
@@ -88,6 +108,7 @@ class POCRSystem:
         self._build_mesh()
         self._assemble_constant()
 
+    # 生成接触线节点、单元、自由度和设计几何
     def _build_mesh(self) -> None:
         p = self.ocr
         n_elem = p.n_span * p.n_elem_per_span
@@ -109,7 +130,7 @@ class POCRSystem:
         self.ndof_c = 6 * n_node
         self.ndof_p = 3
         self.ndof = self.ndof_c + 3
-        self.ip = self.ndof_c  # pantograph pan-head DOF index
+        self.ip = self.ndof_c
 
         self.support_nodes = np.arange(0, n_node, p.n_elem_per_span)
         n_joint = int(np.floor(p.n_span * p.span / p.joint_spacing))
@@ -170,11 +191,8 @@ class POCRSystem:
         self._build_C_and_Kspring()
 
     def _build_C_and_Kspring(self) -> None:
-        """Rayleigh C = αM + βK_lin on OCR; pantograph C from Table 2-2. Hanger K."""
-        # ponytail: paper does not publish C_C; 2% Rayleigh at 1 Hz & 30 Hz. Raise if contact-force std is too high.
-        w1, w2, zeta = 2 * np.pi * 1.0, 2 * np.pi * 30.0, 0.02
-        self.rayleigh_alpha = 2 * zeta * w1 * w2 / (w1 + w2)
-        self.rayleigh_beta = 2 * zeta / (w1 + w2)
+        self.rayleigh_alpha = 0.0125
+        self.rayleigh_beta = 0.0001
         kh = self.ocr.k_hanger
         self._kh = kh
         self._spring_dofs = np.array([6 * n + a for n in self.support_nodes for a in range(3)])

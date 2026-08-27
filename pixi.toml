@@ -7,7 +7,6 @@ version = "0.1.0"
 
 [tasks]
 sim = { cmd = "python -m procs.run", env = { PYTHONPATH = "." } }
-test = { cmd = "python tests/test_pocr.py", env = { PYTHONPATH = "." } }
 
 [dependencies]
 python = ">=3.14.7,<3.15"

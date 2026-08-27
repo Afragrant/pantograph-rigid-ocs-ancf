@@ -120,6 +120,7 @@ def y_from_element(e: np.ndarray, xi: float, L: float) -> float:
     return s1 * e[1] + s2 * e[4] + s3 * e[7] + s4 * e[10]
 
 
+# 接触几何对 DOF 的灵敏度
 def Sy_row(xi: float, L: float) -> np.ndarray:
     """∂y/∂e at ξ (length-12)."""
     s1, s2, s3, s4 = hermite(xi, L)

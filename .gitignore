@@ -5,3 +5,6 @@ tests/*
 results/*
 .vscode/*
 */__pycache__/*
+
+results/*
+tests/*

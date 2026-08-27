@@ -1,4 +1,4 @@
-"""Newmark–β penalty solver (Ch.2) and linear-superposition fast solver (Ch.3.2)."""
+"""Newmark–β penalty solver and linear-superposition fast solver."""
 
 from __future__ import annotations
 
@@ -53,8 +53,8 @@ def _dP_contact(h: np.ndarray, tvec: np.ndarray, kc: float) -> sparse.csr_matrix
 def simulate_standard(
     sys: POCRSystem,
     v_kmh: float,
-    dt: float = 1.0e-3,
-    kc: float = 5.30e4,
+    dt: float = 1.0e-4,
+    kc: float = 82300.0,
     tol: float = 1e-7,
     max_newton: int = 15,
     x0: float = 0.0,
@@ -90,7 +90,7 @@ def simulate_standard(
         e1 = e.copy()
         for _ in range(max_newton):
             Q, J = sys.elastic_Q_J_sparse(e1)
-            F, h, tvec, ycw = _contact_state(sys, e1, xp, kc)
+            F, h, tvec, _ycw = _contact_state(sys, e1, xp, kc)
             P = sys.Pg + F * h
             A = J + a1M
             if F > 0.0:
@@ -113,13 +113,13 @@ def simulate_standard(
 def simulate_fast(
     sys: POCRSystem,
     v_kmh: float,
-    dt: float = 1.0e-3,
-    kc: float = 5.30e4,
+    dt: float = 1.0e-4,
+    kc: float = 82300.0,
     x0: float = 0.0,
     x1: float | None = None,
     show: bool = True,
 ) -> SimResult:
-    """Chen §3.2: freeze tangent at equilibrium, linear superposition, one LU."""
+    """freeze tangent at equilibrium, linear superposition, one LU."""
     v = v_kmh / 3.6
     if x1 is None:
         x1 = float(sys.x_nodes[-1])
@@ -179,27 +179,36 @@ def _contact_state(sys: POCRSystem, e: np.ndarray, x_p: float, kc: float):
 
 
 def filter_20hz(F: np.ndarray, dt: float) -> np.ndarray:
-    from scipy.signal import butter, filtfilt
+    """Sixth-order single-pass Butterworth filter with a steady initial state."""
+    from scipy.signal import butter, sosfilt, sosfilt_zi
 
     fs = 1.0 / dt
     if fs <= 40.0:
         return F
-    b, a = butter(5, 20.0 / (0.5 * fs), btype='low')
-    return filtfilt(b, a, F)
+    sos = butter(6, 20.0, fs=fs, output='sos')
+    zi = sosfilt_zi(sos) * F[0]
+    return sosfilt(sos, F, zi=zi)[0]
 
 
 def contact_stats(F: np.ndarray, x: np.ndarray, span: float, n_span: int, dt: float) -> dict:
-    """Interior spans 4 .. n_span-3 (Chen §2.3.3), 0–20 Hz."""
+    """Statistics for the full run and the window after skipping eight spans at each end."""
     Ff = filter_20hz(F, dt)
-    x0, x1 = 3 * span, (n_span - 3) * span
+    x0, x1 = 8 * span, (n_span - 8) * span
     m = (x >= x0) & (x <= x1)
     if not np.any(m):
         m = np.ones_like(x, dtype=bool)
-    s = Ff[m]
+
+    def summary(s: np.ndarray) -> dict[str, float]:
+        return {
+            'mean': float(np.mean(s)),
+            'std': float(np.std(s, ddof=1)),
+            'max': float(np.max(s)),
+            'min': float(np.min(s)),
+        }
+
     return {
-        'mean': float(np.mean(s)),
-        'std': float(np.std(s, ddof=0)),
-        'max': float(np.max(s)),
-        'min': float(np.min(s)),
         'F_filt': Ff,
+        'stable_mask': m,
+        'full': {'raw': summary(F), 'filtered': summary(Ff)},
+        'stable': {'raw': summary(F[m]), 'filtered': summary(Ff[m])},
     }
